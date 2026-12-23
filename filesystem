@@ -1,0 +1,53 @@
+---
+- name: Monitor Linux Filesystem Disk Usage
+  hosts: all
+  gather_facts: true
+  vars:
+    # Set your warning threshold percentage (override in AAP Survey or Extra Vars)
+    disk_threshold_percent: 80
+
+  tasks:
+    - name: Calculate disk usage percentage for all physical mounts
+      ansible.builtin.set_fact:
+        high_usage_mounts: >-
+          {{
+            high_usage_mounts | default([]) + [
+              {
+                'mount': item.mount,
+                'device': item.device,
+                'fstype': item.fstype,
+                'total_gb': (item.size_total / (1024**3)) | round(2),
+                'available_gb': (item.size_available / (1024**3)) | round(2),
+                'used_percent': (((item.size_total - item.size_available) / item.size_total) * 100) | round(1)
+              }
+            ]
+          }}
+      loop: "{{ ansible_mounts }}"
+      when:
+        - item.size_total > 0
+        # Filter out virtual or read-only filesystems
+        - item.fstype not in ['tmpfs', 'devtmpfs', 'squashfs', 'overlay', 'iso9660']
+        - (((item.size_total - item.size_available) / item.size_total) * 100) >= (disk_threshold_percent | float)
+      loop_control:
+        label: "{{ item.mount }}"
+
+    - name: Report healthy filesystems
+      ansible.builtin.debug:
+        msg: "OK: All filesystems on {{ inventory_hostname }} are below {{ disk_threshold_percent }}% usage."
+      when: high_usage_mounts is not defined or high_usage_mounts | length == 0
+
+    - name: Alert on filesystems exceeding threshold
+      ansible.builtin.debug:
+        msg: >-
+          WARNING on {{ inventory_hostname }}: Mount '{{ item.mount }}' ({{ item.device }})
+          is at {{ item.used_percent }}% usage ({{ item.available_gb }} GB free of {{ item.total_gb }} GB).
+      loop: "{{ high_usage_mounts | default([]) }}"
+      loop_control:
+        label: "{{ item.mount }}"
+
+    - name: Fail job if any filesystem exceeds critical threshold (Optional)
+      ansible.builtin.fail:
+        msg: "Critical disk space alert triggered on {{ inventory_hostname }}. Check warnings above."
+      when:
+        - high_usage_mounts is defined
+        - high_usage_mounts | length > 0
