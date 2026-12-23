@@ -3,7 +3,6 @@
   hosts: all
   gather_facts: true
   vars:
-    # Set your warning threshold percentage (override in AAP Survey or Extra Vars)
     disk_threshold_percent: 80
 
   tasks:
@@ -24,9 +23,10 @@
           }}
       loop: "{{ ansible_mounts }}"
       when:
+        - item.size_total is defined
+        - item.size_available is defined
         - item.size_total > 0
-        # Filter out virtual or read-only filesystems
-        - item.fstype not in ['tmpfs', 'devtmpfs', 'squashfs', 'overlay', 'iso9660']
+        - item.fstype not in ['tmpfs', 'devtmpfs', 'squashfs', 'overlay', 'iso9660', 'autofs']
         - (((item.size_total - item.size_available) / item.size_total) * 100) >= (disk_threshold_percent | float)
       loop_control:
         label: "{{ item.mount }}"
@@ -45,7 +45,7 @@
       loop_control:
         label: "{{ item.mount }}"
 
-    - name: Fail job if any filesystem exceeds critical threshold (Optional)
+    - name: Fail job if any filesystem exceeds critical threshold
       ansible.builtin.fail:
         msg: "Critical disk space alert triggered on {{ inventory_hostname }}. Check warnings above."
       when:
